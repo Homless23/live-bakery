@@ -1,5 +1,4 @@
 const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
 
 let memoryServer = null;
 
@@ -9,8 +8,9 @@ async function connectDB() {
     return mongoose.connection;
   }
 
+  const isTest = process.env.NODE_ENV === 'test';
   const isProd = process.env.NODE_ENV === 'production';
-  const mongoUri = process.env.MONGO_URI && process.env.MONGO_URI.trim();
+  const mongoUri = !isTest && process.env.MONGO_URI && process.env.MONGO_URI.trim();
 
   if (mongoUri) {
     try {
@@ -39,6 +39,7 @@ async function connectDB() {
     }
   }
 
+  const { MongoMemoryServer } = require('mongodb-memory-server');
   memoryServer = await MongoMemoryServer.create();
   const uri = memoryServer.getUri();
   await mongoose.connect(uri);
