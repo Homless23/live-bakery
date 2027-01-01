@@ -16,13 +16,25 @@ services:
         generateValue: true
       - key: CLIENT_URL
         sync: false
+      - key: AUTO_SEED
+        value: "false"
       - key: PAYMENT_SANDBOX
-        value: "true"
+        value: "false"
       - key: ESEWA_MERCHANT_CODE
-        value: EPAYTEST
+        sync: false
       - key: ESEWA_SECRET_KEY
         sync: false
+      - key: ESEWA_GATEWAY_URL
+        value: https://epay.esewa.com.np/api/epay/main/v2/form
+      - key: ESEWA_VERIFY_URL
+        value: https://epay.esewa.com.np/api/epay/transaction/status/
       - key: KHALTI_SECRET_KEY
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
         sync: false
       - key: RESTAURANT_LAT
         value: "27.7172"

@@ -47,10 +47,21 @@ async function seedDatabase({ force = false } = {}) {
   );
 
   // 1. Seed Staff
+  const isProd = process.env.NODE_ENV === 'production';
+  const adminPass = process.env.SEED_ADMIN_PASSWORD || (isProd ? '' : 'admin123');
+  const kitchenPass = process.env.SEED_KITCHEN_PASSWORD || (isProd ? '' : 'kitchen123');
+  const waiterPass = process.env.SEED_WAITER_PASSWORD || (isProd ? '' : 'waiter123');
+
+  if (!adminPass || !kitchenPass || !waiterPass) {
+    throw new Error(
+      'In production, SEED_ADMIN_PASSWORD, SEED_KITCHEN_PASSWORD, and SEED_WAITER_PASSWORD must be set to seed the database.'
+    );
+  }
+
   const [adminHash, kitchenHash, waiterHash] = await Promise.all([
-    bcrypt.hash('admin123', 10),
-    bcrypt.hash('kitchen123', 10),
-    bcrypt.hash('waiter123', 10),
+    bcrypt.hash(adminPass, 10),
+    bcrypt.hash(kitchenPass, 10),
+    bcrypt.hash(waiterPass, 10),
   ]);
 
   await User.insertMany([

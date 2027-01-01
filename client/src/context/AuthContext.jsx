@@ -18,6 +18,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    api.post('/auth/logout').catch(() => {});
     localStorage.removeItem('smartqr_token');
     localStorage.removeItem('smartqr_user');
     setUser(null);

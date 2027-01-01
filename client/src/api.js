@@ -5,6 +5,7 @@ const API_BASE = rawApiUrl || '';
 
 const api = axios.create({
   baseURL: `${API_BASE}/api`,
+  withCredentials: true,
 });
 
 api.interceptors.request.use((config) => {

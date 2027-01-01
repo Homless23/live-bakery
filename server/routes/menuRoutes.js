@@ -70,6 +70,39 @@ router.post('/upload-image', authenticate, authorize('Admin'), async (req, res) 
       return res.status(400).json({ message: 'Image must be under 2MB' });
     }
 
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+    const cloudKey = process.env.CLOUDINARY_API_KEY;
+    const cloudSecret = process.env.CLOUDINARY_API_SECRET;
+    if (cloudName && cloudKey && cloudSecret) {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const folder = 'smartqr-menu';
+      const sigBase = `folder=${folder}&timestamp=${timestamp}${cloudSecret}`;
+      const signature = crypto.createHash('sha1').update(sigBase).digest('hex');
+
+      const form = new URLSearchParams();
+      form.set('file', dataUrl);
+      form.set('api_key', cloudKey);
+      form.set('timestamp', String(timestamp));
+      form.set('folder', folder);
+      form.set('signature', signature);
+
+      const uploadResp = await fetch(
+        `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString(),
+        }
+      );
+      const uploadData = await uploadResp.json();
+      if (!uploadResp.ok || !uploadData.secure_url) {
+        return res.status(502).json({
+          message: uploadData?.error?.message || 'Cloud image upload failed',
+        });
+      }
+      return res.status(201).json({ image_url: uploadData.secure_url });
+    }
+
     const uploadsDir = path.join(__dirname, '..', 'uploads');
     fs.mkdirSync(uploadsDir, { recursive: true });
     const filename = `${crypto.randomBytes(12).toString('hex')}.${ext}`;

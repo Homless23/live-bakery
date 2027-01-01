@@ -7,9 +7,9 @@ import { useBrand } from '../context/BrandContext';
 const IS_DEMO = import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true';
 
 const STAFF_ROLES = [
-  { id: 'Admin', label: 'Manager', email: 'admin@smartqr.com', pass: IS_DEMO ? 'admin123' : '' },
-  { id: 'Kitchen', label: 'Kitchen', email: 'kitchen@smartqr.com', pass: IS_DEMO ? 'kitchen123' : '' },
-  { id: 'Waiter', label: 'Waiter', email: 'waiter@smartqr.com', pass: IS_DEMO ? 'waiter123' : '' },
+  { id: 'Admin', label: 'Manager', email: IS_DEMO ? 'admin@smartqr.com' : '', pass: IS_DEMO ? 'admin123' : '' },
+  { id: 'Kitchen', label: 'Kitchen', email: IS_DEMO ? 'kitchen@smartqr.com' : '', pass: IS_DEMO ? 'kitchen123' : '' },
+  { id: 'Waiter', label: 'Waiter', email: IS_DEMO ? 'waiter@smartqr.com' : '', pass: IS_DEMO ? 'waiter123' : '' },
 ];
 
 export default function LoginPage() {
@@ -75,31 +75,33 @@ export default function LoginPage() {
             </div>
           )}
 
-          <div>
-            <p className="text-xs font-semibold text-stone-500 mb-2">Select Role</p>
-            <div className="grid grid-cols-3 gap-2">
-              {STAFF_ROLES.map((acc) => {
-                const selected = email === acc.email;
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    onClick={() => {
-                      setEmail(acc.email);
-                      setPassword(acc.pass);
-                    }}
-                    className={`py-2.5 px-2 rounded-xl border text-xs font-bold transition ${
-                      selected
-                        ? 'border-[#EA580C] bg-[#EA580C] text-white shadow-sm'
-                        : 'border-stone-200 text-[#1C1917] hover:bg-stone-50'
-                    }`}
-                  >
-                    {acc.label}
-                  </button>
-                );
-              })}
+          {IS_DEMO && (
+            <div>
+              <p className="text-xs font-semibold text-stone-500 mb-2">Select Role</p>
+              <div className="grid grid-cols-3 gap-2">
+                {STAFF_ROLES.map((acc) => {
+                  const selected = email === acc.email;
+                  return (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => {
+                        setEmail(acc.email);
+                        setPassword(acc.pass);
+                      }}
+                      className={`py-2.5 px-2 rounded-xl border text-xs font-bold transition ${
+                        selected
+                          ? 'border-[#EA580C] bg-[#EA580C] text-white shadow-sm'
+                          : 'border-stone-200 text-[#1C1917] hover:bg-stone-50'
+                      }`}
+                    >
+                      {acc.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-stone-600 mb-1">Email</label>

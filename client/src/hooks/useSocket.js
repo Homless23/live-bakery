@@ -11,6 +11,7 @@ export function useSocket({ room, tableId, sessionToken, handlers = {} }) {
     const token = localStorage.getItem('smartqr_token');
     const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
+      withCredentials: true,
       auth: token ? { token } : undefined,
     });
     socketRef.current = socket;

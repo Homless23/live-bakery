@@ -9,16 +9,22 @@ async function connectDB() {
     return mongoose.connection;
   }
 
+  const isProd = process.env.NODE_ENV === 'production';
   const mongoUri = process.env.MONGO_URI && process.env.MONGO_URI.trim();
 
   if (mongoUri) {
     try {
-      await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 4000 });
+      await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
       console.log('Connected to MongoDB via MONGO_URI');
       return mongoose.connection;
     } catch (err) {
+      if (isProd) {
+        throw new Error(`MONGO_URI connection failed in production: ${err.message}`);
+      }
       console.warn('MONGO_URI unreachable, falling back:', err.message);
     }
+  } else if (isProd) {
+    throw new Error('MONGO_URI environment variable is required in production');
   }
 
   if (process.env.NODE_ENV !== 'test') {

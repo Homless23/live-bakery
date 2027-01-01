@@ -8,7 +8,7 @@ const MenuItem = require('../models/MenuItem');
 const Payment = require('../models/Payment');
 const Alert = require('../models/Alert');
 const Settings = require('../models/Settings');
-const { authenticate, authorize, getJwtSecret } = require('../middleware/auth');
+const { authenticate, authorize, getJwtSecret, extractToken } = require('../middleware/auth');
 const { validateObjectIdParam } = require('../middleware/security');
 const {
   validateSession,
@@ -23,29 +23,34 @@ const router = express.Router();
 router.param('id', validateObjectIdParam);
 
 function tryDecodeStaff(req) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = extractToken(req);
+  if (!token) return null;
   try {
-    return jwt.verify(authHeader.slice(7), getJwtSecret(), { algorithms: ['HS256'] });
+    return jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
   } catch {
     return null;
   }
 }
 
 async function nextOrderCode() {
-  const existingCount = await Order.countDocuments();
-  const counter = await Counter.findOneAndUpdate(
+  // Atomically increment the sequence counter without resetting it on concurrent requests
+  let counter = await Counter.findOneAndUpdate(
     { _id: 'order_code' },
     { $inc: { seq: 1 } },
-    { upsert: true, new: true }
+    { new: true }
   );
-  if (counter.seq <= 100 + existingCount) {
-    const synced = await Counter.findOneAndUpdate(
+  if (!counter) {
+    const existingCount = await Order.countDocuments();
+    try {
+      await Counter.create({ _id: 'order_code', seq: 100 + existingCount });
+    } catch {
+      // Another concurrent request initialized the counter first
+    }
+    counter = await Counter.findOneAndUpdate(
       { _id: 'order_code' },
-      { $set: { seq: 101 + existingCount } },
-      { new: true }
+      { $inc: { seq: 1 } },
+      { upsert: true, new: true }
     );
-    return `ORD-${synced.seq}`;
   }
   return `ORD-${counter.seq}`;
 }

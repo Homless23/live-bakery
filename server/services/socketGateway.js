@@ -1,7 +1,7 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
-const { getJwtSecret } = require('../middleware/auth');
+const { getJwtSecret, parseCookieToken } = require('../middleware/auth');
 const { validateSession } = require('./securityService');
 const { corsOriginHandler } = require('../config/cors');
 
@@ -32,11 +32,14 @@ function initSocket(httpServer) {
   io = new Server(httpServer, {
     cors: {
       origin: corsOriginHandler,
+      credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
     },
   });
 
   io.on('connection', (socket) => {
+    const cookieToken = parseCookieToken(socket.handshake.headers?.cookie);
+
     socket.on('join_table', async ({ tableId, sessionToken } = {}) => {
       if (!tableId || !sessionToken) {
         socket.emit('auth_error', { message: 'Valid table session token required' });
@@ -51,7 +54,7 @@ function initSocket(httpServer) {
     });
 
     socket.on('join_kitchen', async ({ token } = {}) => {
-      const authToken = token || socket.handshake.auth?.token;
+      const authToken = token || socket.handshake.auth?.token || cookieToken;
       const user = await verifyStaffSocketToken(authToken);
       if (!user || !['Kitchen', 'Admin'].includes(user.role)) {
         socket.emit('auth_error', { message: 'Kitchen or Admin authorization required' });
@@ -61,7 +64,7 @@ function initSocket(httpServer) {
     });
 
     socket.on('join_staff', async ({ token } = {}) => {
-      const authToken = token || socket.handshake.auth?.token;
+      const authToken = token || socket.handshake.auth?.token || cookieToken;
       const user = await verifyStaffSocketToken(authToken);
       if (!user || !['Waiter', 'Kitchen', 'Admin'].includes(user.role)) {
         socket.emit('auth_error', { message: 'Staff authorization required' });

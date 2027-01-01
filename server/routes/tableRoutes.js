@@ -1,7 +1,7 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const Table = require('../models/Table');
-const { authenticate, authorize, getJwtSecret } = require('../middleware/auth');
+const { authenticate, authorize, getJwtSecret, extractToken } = require('../middleware/auth');
 const { validateObjectIdParam } = require('../middleware/security');
 const { generateSessionToken } = require('../services/securityService');
 const { generateQR } = require('../services/qrService');
@@ -10,10 +10,10 @@ const router = express.Router();
 router.param('id', validateObjectIdParam);
 
 function isAuthenticatedStaff(req) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = extractToken(req);
+  if (!token) return false;
   try {
-    const decoded = jwt.verify(authHeader.slice(7), getJwtSecret(), { algorithms: ['HS256'] });
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
     return ['Admin', 'Waiter', 'Kitchen'].includes(decoded.role);
   } catch {
     return false;

@@ -106,7 +106,7 @@ function generatePDF(order, payment = null, brand = null) {
       doc
         .fontSize(8)
         .fillColor('#64748B')
-        .text(`Thank you for visiting ${cafeName}, Bhaktapur! Visit us again.`, {
+        .text(`Thank you for visiting ${cafeName}! Visit us again.`, {
           align: 'center',
         });
 

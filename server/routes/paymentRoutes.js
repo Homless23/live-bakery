@@ -5,7 +5,7 @@ const Order = require('../models/Order');
 const Table = require('../models/Table');
 const Payment = require('../models/Payment');
 const Alert = require('../models/Alert');
-const { authenticate, authorize, getJwtSecret } = require('../middleware/auth');
+const { authenticate, authorize, getJwtSecret, extractToken } = require('../middleware/auth');
 const { validateObjectIdParam } = require('../middleware/security');
 const { validateSession, generateSessionToken } = require('../services/securityService');
 const { generateQR } = require('../services/qrService');
@@ -15,10 +15,10 @@ const router = express.Router();
 router.param('id', validateObjectIdParam);
 
 function tryDecodeStaff(req) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = extractToken(req);
+  if (!token) return null;
   try {
-    return jwt.verify(authHeader.slice(7), getJwtSecret(), { algorithms: ['HS256'] });
+    return jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
   } catch {
     return null;
   }
@@ -202,18 +202,37 @@ router.post('/checkout', async (req, res) => {
     }
 
     let updatedTable = null;
+    let updatedOrder = order;
     if (shouldVerifyNow) {
-      order.paid_amount = Math.round(((order.paid_amount || 0) + chargeAmount) * 100) / 100;
-      if (order.paid_amount >= order.total_amount) {
-        updatedTable = await finalizePaidOrder(order, order.table_id);
+      const atomicOrder = await Order.findOneAndUpdate(
+        {
+          _id: order._id,
+          status: { $nin: ['Paid', 'Cancelled'] },
+          $expr: {
+            $lte: [{ $add: [{ $ifNull: ['$paid_amount', 0] }, chargeAmount] }, '$total_amount'],
+          },
+        },
+        { $inc: { paid_amount: chargeAmount } },
+        { new: true }
+      );
+      if (!atomicOrder) {
+        if (payment && payment.status === 'Verified') {
+          await Payment.findByIdAndDelete(payment._id).catch(() => {});
+        }
+        return res.status(409).json({ message: 'Order balance changed concurrently; please retry.' });
+      }
+      atomicOrder.paid_amount = Math.round((atomicOrder.paid_amount || 0) * 100) / 100;
+      updatedOrder = atomicOrder;
+      if (atomicOrder.paid_amount >= atomicOrder.total_amount) {
+        updatedTable = await finalizePaidOrder(atomicOrder, atomicOrder.table_id);
       } else {
-        await order.save();
-        emitStatusUpdate(order.table_id.toString(), {
-          orderId: order._id.toString(),
-          order_code: order.order_code,
-          table_id: order.table_id.toString(),
-          status: order.status,
-          order,
+        await atomicOrder.save();
+        emitStatusUpdate(atomicOrder.table_id.toString(), {
+          orderId: atomicOrder._id.toString(),
+          order_code: atomicOrder.order_code,
+          table_id: atomicOrder.table_id.toString(),
+          status: atomicOrder.status,
+          order: atomicOrder,
         });
       }
     } else {
@@ -241,7 +260,7 @@ router.post('/checkout', async (req, res) => {
 
     return res.status(201).json({
       payment,
-      order,
+      order: updatedOrder,
       table: updatedTable,
     });
   } catch (err) {
@@ -252,38 +271,49 @@ router.post('/checkout', async (req, res) => {
 // POST /api/payments/:id/confirm (Waiter | Admin)
 router.post('/:id/confirm', authenticate, authorize('Waiter', 'Admin'), async (req, res) => {
   try {
-    const payment = await Payment.findById(req.params.id);
-    if (!payment) return res.status(404).json({ message: 'Payment not found' });
-    if (payment.status === 'Verified') {
+    const claimedPayment = await Payment.findOneAndUpdate(
+      { _id: req.params.id, status: 'Pending' },
+      { $set: { status: 'Verified', paid_at: new Date() } },
+      { new: true }
+    );
+    if (!claimedPayment) {
+      const existing = await Payment.findById(req.params.id).lean();
+      if (!existing) return res.status(404).json({ message: 'Payment not found' });
       return res.status(400).json({ message: 'Payment is already verified' });
     }
 
-    const order = await Order.findById(payment.order_id);
-    if (!order) return res.status(404).json({ message: 'Order not found' });
-    if (['Paid', 'Cancelled'].includes(order.status)) {
-      return res.status(400).json({ message: `Order is already ${order.status}` });
+    const atomicOrder = await Order.findOneAndUpdate(
+      {
+        _id: claimedPayment.order_id,
+        status: { $nin: ['Paid', 'Cancelled'] },
+        $expr: {
+          $lte: [{ $add: [{ $ifNull: ['$paid_amount', 0] }, claimedPayment.amount] }, '$total_amount'],
+        },
+      },
+      { $inc: { paid_amount: claimedPayment.amount } },
+      { new: true }
+    );
+    if (!atomicOrder) {
+      await Payment.findByIdAndUpdate(claimedPayment._id, { $set: { status: 'Pending' } }).catch(() => {});
+      return res.status(409).json({ message: 'Order already paid, cancelled, or balance exceeded' });
     }
 
-    payment.status = 'Verified';
-    payment.paid_at = new Date();
-    await payment.save();
-
-    order.paid_amount = Math.round(((order.paid_amount || 0) + payment.amount) * 100) / 100;
+    atomicOrder.paid_amount = Math.round((atomicOrder.paid_amount || 0) * 100) / 100;
     let updatedTable = null;
-    if (order.paid_amount >= order.total_amount) {
-      updatedTable = await finalizePaidOrder(order, order.table_id);
+    if (atomicOrder.paid_amount >= atomicOrder.total_amount) {
+      updatedTable = await finalizePaidOrder(atomicOrder, atomicOrder.table_id);
     } else {
-      await order.save();
-      emitStatusUpdate(order.table_id.toString(), {
-        orderId: order._id.toString(),
-        order_code: order.order_code,
-        table_id: order.table_id.toString(),
-        status: order.status,
-        order,
+      await atomicOrder.save();
+      emitStatusUpdate(atomicOrder.table_id.toString(), {
+        orderId: atomicOrder._id.toString(),
+        order_code: atomicOrder.order_code,
+        table_id: atomicOrder.table_id.toString(),
+        status: atomicOrder.status,
+        order: atomicOrder,
       });
     }
 
-    return res.json({ payment, order, table: updatedTable });
+    return res.json({ payment: claimedPayment, order: atomicOrder, table: updatedTable });
   } catch (err) {
     return res.status(500).json({ message: err.message });
   }
@@ -306,10 +336,30 @@ router.post('/esewa/initiate', async (req, res) => {
       return res.status(403).json({ message: 'Unauthorized payment session' });
     }
 
-    const productCode = process.env.ESEWA_MERCHANT_CODE || 'EPAYTEST';
-    const secret = process.env.ESEWA_SECRET_KEY || '8gBm/:&EnhH.1/q';
+    const isSandboxAllowed =
+      process.env.NODE_ENV !== 'production' || process.env.PAYMENT_SANDBOX === 'true';
+    const remaining = Math.max(
+      0,
+      Math.round((order.total_amount - (order.paid_amount || 0)) * 100) / 100
+    );
+    if (remaining <= 0) {
+      return res.status(400).json({ message: 'Order balance is already zero' });
+    }
+
+    const productCode = process.env.ESEWA_MERCHANT_CODE || (isSandboxAllowed ? 'EPAYTEST' : '');
+    const secret = process.env.ESEWA_SECRET_KEY || (isSandboxAllowed ? '8gBm/:&EnhH.1/q' : '');
+    if (!productCode || !secret) {
+      return res.status(503).json({ message: 'eSewa gateway is not configured for production' });
+    }
+
+    const gatewayUrl =
+      process.env.ESEWA_GATEWAY_URL ||
+      (isSandboxAllowed
+        ? 'https://rc-epay.esewa.com.np/api/epay/main/v2/form'
+        : 'https://epay.esewa.com.np/api/epay/main/v2/form');
+
     const transactionUuid = `${order.order_code}-${Date.now()}`;
-    const totalAmount = String(order.total_amount);
+    const totalAmount = String(remaining);
     const message = `total_amount=${totalAmount},transaction_uuid=${transactionUuid},product_code=${productCode}`;
     const signature = crypto
       .createHmac('sha256', secret)
@@ -317,7 +367,7 @@ router.post('/esewa/initiate', async (req, res) => {
       .digest('base64');
 
     return res.json({
-      gatewayUrl: 'https://rc-epay.esewa.com.np/api/epay/main/v2/form',
+      gatewayUrl,
       payload: {
         amount: totalAmount,
         tax_amount: '0',
@@ -352,16 +402,29 @@ router.post('/khalti/initiate', async (req, res) => {
       return res.status(403).json({ message: 'Unauthorized payment session' });
     }
 
+    const isSandboxAllowed =
+      process.env.NODE_ENV !== 'production' || process.env.PAYMENT_SANDBOX === 'true';
+    const remaining = Math.max(
+      0,
+      Math.round((order.total_amount - (order.paid_amount || 0)) * 100) / 100
+    );
+    if (remaining <= 0) {
+      return res.status(400).json({ message: 'Order balance is already zero' });
+    }
+
     const khaltiKey = process.env.KHALTI_SECRET_KEY;
     if (!khaltiKey) {
+      if (!isSandboxAllowed) {
+        return res.status(503).json({ message: 'Khalti gateway is not configured for production' });
+      }
       return res.json({
         sandboxFallback: true,
         pidx: `KHALTI-SIM-${Date.now().toString(36).toUpperCase()}`,
-        amountPaisa: order.total_amount * 100,
+        amountPaisa: Math.round(remaining * 100),
       });
     }
 
-    const defaultClientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+    const defaultClientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0].trim();
     const safeReturnUrl =
       typeof return_url === 'string' &&
       (return_url.startsWith(defaultClientUrl) || /^https?:\/\/localhost(:\d+)?\//i.test(return_url))
@@ -377,7 +440,7 @@ router.post('/khalti/initiate', async (req, res) => {
       body: JSON.stringify({
         return_url: safeReturnUrl,
         website_url: defaultClientUrl,
-        amount: order.total_amount * 100,
+        amount: Math.round(remaining * 100),
         purchase_order_id: order.order_code,
         purchase_order_name: `SmartQR Order ${order.order_code}`,
       }),
