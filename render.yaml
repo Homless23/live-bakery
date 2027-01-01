@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: smartqr-kds-api
+    env: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CLIENT_URL
+        sync: false
+      - key: PAYMENT_SANDBOX
+        value: "true"
+      - key: ESEWA_MERCHANT_CODE
+        value: EPAYTEST
+      - key: ESEWA_SECRET_KEY
+        sync: false
+      - key: KHALTI_SECRET_KEY
+        sync: false
+      - key: RESTAURANT_LAT
+        value: "27.7172"
+      - key: RESTAURANT_LON
+        value: "85.3240"
+      - key: GEOFENCE_ENABLED
+        value: "false"
+      - key: GEOFENCE_MAX_RADIUS
+        value: "50"
