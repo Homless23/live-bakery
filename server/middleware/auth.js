@@ -34,11 +34,9 @@ function extractToken(req) {
   return parseCookieToken(req.headers?.cookie);
 }
 
-async function authenticate(req, res, next) {
+async function getVerifiedStaff(req) {
   const token = extractToken(req);
-  if (!token) {
-    return res.status(401).json({ message: 'Authentication required' });
-  }
+  if (!token) return null;
   try {
     const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
     const dbUser = await User.findById(decoded.id)
@@ -49,13 +47,21 @@ async function authenticate(req, res, next) {
       !dbUser.active ||
       (dbUser.token_version || 0) !== (decoded.token_version || 0)
     ) {
-      return res.status(401).json({ message: 'Session revoked or account disabled' });
+      return null;
     }
-    req.user = { ...decoded, role: dbUser.role };
-    return next();
+    return { ...decoded, role: dbUser.role };
   } catch {
-    return res.status(401).json({ message: 'Invalid or expired token' });
+    return null;
   }
+}
+
+async function authenticate(req, res, next) {
+  const user = await getVerifiedStaff(req);
+  if (!user) {
+    return res.status(401).json({ message: 'Invalid, expired, or revoked authentication token' });
+  }
+  req.user = user;
+  return next();
 }
 
 function authorize(...allowedRoles) {
@@ -70,4 +76,11 @@ function authorize(...allowedRoles) {
   };
 }
 
-module.exports = { authenticate, authorize, getJwtSecret, extractToken, parseCookieToken };
+module.exports = {
+  authenticate,
+  authorize,
+  getJwtSecret,
+  extractToken,
+  parseCookieToken,
+  getVerifiedStaff,
+};

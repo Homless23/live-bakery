@@ -8,7 +8,7 @@ const MenuItem = require('../models/MenuItem');
 const Payment = require('../models/Payment');
 const Alert = require('../models/Alert');
 const Settings = require('../models/Settings');
-const { authenticate, authorize, getJwtSecret, extractToken } = require('../middleware/auth');
+const { authenticate, authorize, getVerifiedStaff } = require('../middleware/auth');
 const { validateObjectIdParam } = require('../middleware/security');
 const {
   validateSession,
@@ -22,15 +22,7 @@ const { generatePDF } = require('../services/pdfService');
 const router = express.Router();
 router.param('id', validateObjectIdParam);
 
-function tryDecodeStaff(req) {
-  const token = extractToken(req);
-  if (!token) return null;
-  try {
-    return jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
-  } catch {
-    return null;
-  }
-}
+// Removed unverified JWT-only helper in favor of getVerifiedStaff (checks active & token_version)
 
 async function nextOrderCode() {
   // Atomically increment the sequence counter without resetting it on concurrent requests
@@ -151,7 +143,11 @@ router.get('/', authenticate, authorize('Kitchen', 'Waiter', 'Admin'), async (re
     const { status, active } = req.query;
     const filter = {};
     if (status) {
-      filter.status = status;
+      const allowedStatuses = ['Pending', 'Preparing', 'Ready', 'Served', 'Paid', 'Cancelled'];
+      if (!allowedStatuses.includes(String(status))) {
+        return res.status(400).json({ message: 'Invalid status filter' });
+      }
+      filter.status = String(status);
     } else if (active === 'true') {
       filter.status = { $in: ['Pending', 'Preparing', 'Ready', 'Served'] };
     }
@@ -223,7 +219,7 @@ router.get('/:id/receipt', async (req, res) => {
     const order = await Order.findById(req.params.id).populate('table_id', 'table_number').lean();
     if (!order) return res.status(404).json({ message: 'Order not found' });
 
-    const staff = tryDecodeStaff(req);
+    const staff = await getVerifiedStaff(req);
     const isStaff = staff && ['Admin', 'Waiter', 'Kitchen'].includes(staff.role);
     const guestToken = req.query.token;
     const isOrderOwner = Boolean(guestToken && guestToken === order.session_token);

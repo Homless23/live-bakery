@@ -5,24 +5,17 @@ const Order = require('../models/Order');
 const Table = require('../models/Table');
 const Payment = require('../models/Payment');
 const Alert = require('../models/Alert');
-const { authenticate, authorize, getJwtSecret, extractToken } = require('../middleware/auth');
+const { authenticate, authorize, getVerifiedStaff } = require('../middleware/auth');
 const { validateObjectIdParam } = require('../middleware/security');
 const { validateSession, generateSessionToken } = require('../services/securityService');
 const { generateQR } = require('../services/qrService');
-const { emitStatusUpdate, emitBillRequest } = require('../services/socketGateway');
+const { isOriginAllowed } = require('../config/cors');
 
 const router = express.Router();
 router.param('id', validateObjectIdParam);
 
-function tryDecodeStaff(req) {
-  const token = extractToken(req);
-  if (!token) return null;
-  try {
-    return jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
-  } catch {
-    return null;
-  }
-}
+// Use shared getVerifiedStaff (verifies active & token_version)
+const { emitStatusUpdate, emitBillRequest } = require('../services/socketGateway');
 
 async function finalizePaidOrder(order, tableId) {
   order.status = 'Paid';
@@ -85,7 +78,7 @@ router.post('/checkout', async (req, res) => {
       chargeAmount = parsedSplit;
     }
 
-    const staffUser = tryDecodeStaff(req);
+    const staffUser = await getVerifiedStaff(req);
     const isStaff = staffUser && ['Waiter', 'Admin'].includes(staffUser.role);
     const isGuestValid = await validateSession(order.table_id.toString(), session_token);
 
@@ -93,29 +86,32 @@ router.post('/checkout', async (req, res) => {
       return res.status(403).json({ message: 'Unauthorized payment session' });
     }
 
+    const cleanTxnRef =
+      typeof transaction_ref === 'string' ? transaction_ref.trim().slice(0, 128) : '';
+
     const isDigital = method === 'eSewa' || method === 'Khalti';
     const isSandboxAllowed =
       process.env.NODE_ENV !== 'production' || process.env.PAYMENT_SANDBOX === 'true';
 
     let digitalVerified = false;
     if (isDigital) {
-      if (transaction_ref) {
+      if (cleanTxnRef) {
         const used = await Payment.findOne({
-          transaction_ref: String(transaction_ref),
+          transaction_ref: cleanTxnRef,
           status: 'Verified',
         }).lean();
         if (used) {
           return res.status(409).json({ message: 'Transaction reference already used' });
         }
       }
-      if (method === 'Khalti' && process.env.KHALTI_SECRET_KEY && transaction_ref) {
+      if (method === 'Khalti' && process.env.KHALTI_SECRET_KEY && cleanTxnRef) {
         const lookup = await fetch('https://a.khalti.com/api/v2/epayment/lookup/', {
           method: 'POST',
           headers: {
             Authorization: `Key ${process.env.KHALTI_SECRET_KEY}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ pidx: transaction_ref }),
+          body: JSON.stringify({ pidx: cleanTxnRef }),
         });
         const lookupData = await lookup.json();
         const expectedPaisa = Math.round(chargeAmount * 100);
@@ -127,12 +123,12 @@ router.post('/checkout', async (req, res) => {
           return res.status(402).json({ message: 'Khalti payment verification failed' });
         }
         digitalVerified = true;
-      } else if (method === 'eSewa' && process.env.ESEWA_VERIFY_URL && transaction_ref) {
+      } else if (method === 'eSewa' && process.env.ESEWA_VERIFY_URL && cleanTxnRef) {
         const productCode = process.env.ESEWA_MERCHANT_CODE || 'EPAYTEST';
         const url = new URL(process.env.ESEWA_VERIFY_URL);
         url.searchParams.set('product_code', productCode);
         url.searchParams.set('total_amount', String(chargeAmount));
-        url.searchParams.set('transaction_uuid', String(transaction_ref));
+        url.searchParams.set('transaction_uuid', cleanTxnRef);
         const verifyResp = await fetch(url.toString());
         const verifyData = await verifyResp.json();
         if (
@@ -172,7 +168,7 @@ router.post('/checkout', async (req, res) => {
     }
 
     const ref =
-      transaction_ref ||
+      cleanTxnRef ||
       `${method.toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
 
     let payment = null;
@@ -264,6 +260,9 @@ router.post('/checkout', async (req, res) => {
       table: updatedTable,
     });
   } catch (err) {
+    if (err && err.code === 11000) {
+      return res.status(409).json({ message: 'Transaction reference already used' });
+    }
     return res.status(500).json({ message: err.message });
   }
 });
@@ -329,7 +328,7 @@ router.post('/esewa/initiate', async (req, res) => {
       return res.status(400).json({ message: `Order is already ${order.status}` });
     }
 
-    const staffUser = tryDecodeStaff(req);
+    const staffUser = await getVerifiedStaff(req);
     const isStaff = staffUser && ['Waiter', 'Admin'].includes(staffUser.role);
     const isGuestValid = await validateSession(order.table_id.toString(), session_token);
     if (!isStaff && !isGuestValid) {
@@ -395,7 +394,7 @@ router.post('/khalti/initiate', async (req, res) => {
       return res.status(400).json({ message: `Order is already ${order.status}` });
     }
 
-    const staffUser = tryDecodeStaff(req);
+    const staffUser = await getVerifiedStaff(req);
     const isStaff = staffUser && ['Waiter', 'Admin'].includes(staffUser.role);
     const isGuestValid = await validateSession(order.table_id.toString(), session_token);
     if (!isStaff && !isGuestValid) {
@@ -425,11 +424,23 @@ router.post('/khalti/initiate', async (req, res) => {
     }
 
     const defaultClientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0].trim();
-    const safeReturnUrl =
-      typeof return_url === 'string' &&
-      (return_url.startsWith(defaultClientUrl) || /^https?:\/\/localhost(:\d+)?\//i.test(return_url))
-        ? return_url
-        : defaultClientUrl;
+    let safeReturnUrl = defaultClientUrl;
+    if (typeof return_url === 'string' && return_url.trim()) {
+      try {
+        const parsed = new URL(return_url.trim());
+        const allowedLocal =
+          /^https?:\/\/localhost(:\d+)?$/i.test(parsed.origin) &&
+          process.env.NODE_ENV !== 'production';
+        if (
+          ['http:', 'https:'].includes(parsed.protocol) &&
+          (isOriginAllowed(parsed.origin) || allowedLocal)
+        ) {
+          safeReturnUrl = parsed.toString();
+        }
+      } catch {
+        // Ignore malformed return_url and keep defaultClientUrl
+      }
+    }
 
     const resp = await fetch('https://a.khalti.com/api/v2/epayment/initiate/', {
       method: 'POST',

@@ -1,7 +1,7 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const Table = require('../models/Table');
-const { authenticate, authorize, getJwtSecret, extractToken } = require('../middleware/auth');
+const { authenticate, authorize, getVerifiedStaff } = require('../middleware/auth');
 const { validateObjectIdParam } = require('../middleware/security');
 const { generateSessionToken } = require('../services/securityService');
 const { generateQR } = require('../services/qrService');
@@ -9,22 +9,12 @@ const { generateQR } = require('../services/qrService');
 const router = express.Router();
 router.param('id', validateObjectIdParam);
 
-function isAuthenticatedStaff(req) {
-  const token = extractToken(req);
-  if (!token) return false;
-  try {
-    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
-    return ['Admin', 'Waiter', 'Kitchen'].includes(decoded.role);
-  } catch {
-    return false;
-  }
-}
-
-// GET /api/tables (public: table number & status only; staff JWT: full QR & session_token)
+// GET /api/tables (public: table number & status only; verified staff: full QR & session_token)
 router.get('/', async (req, res) => {
   try {
     const query = Table.find({}).sort({ table_number: 1 });
-    if (!isAuthenticatedStaff(req)) {
+    const staff = await getVerifiedStaff(req);
+    if (!staff || !['Admin', 'Waiter', 'Kitchen'].includes(staff.role)) {
       query.select('_id table_number status');
     }
     const tables = await query.lean();

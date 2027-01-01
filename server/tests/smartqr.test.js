@@ -551,4 +551,44 @@ describe('System Tests (S1–S8)', () => {
     const actions = logsRes.body.logs.map((l) => l.action);
     expect(actions).toContain('GEOFENCE_TOGGLED');
   });
+
+  test('S19: Revoked staff JWT cannot read table session tokens or download receipts', async () => {
+    const oldLogin = await login('waiter@smartqr.com', 'waiter123');
+    const staffList = await request(app)
+      .get('/api/admin/staff')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const waiter = staffList.body.staff.find((u) => u.email === 'waiter@smartqr.com');
+
+    // Rotate password to revoke old token_version
+    await request(app)
+      .patch(`/api/admin/staff/${waiter._id}/password`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ password: 'waiter123' });
+
+    const tablesRes = await request(app)
+      .get('/api/tables')
+      .set('Authorization', `Bearer ${oldLogin.token}`);
+    expect(tablesRes.status).toBe(200);
+    expect(tablesRes.body.tables[0].session_token).toBeUndefined();
+    expect(tablesRes.body.tables[0].qr_code_url).toBeUndefined();
+
+    const receiptRes = await request(app)
+      .get(`/api/orders/${createdOrderId}/receipt`)
+      .set('Authorization', `Bearer ${oldLogin.token}`);
+    expect(receiptRes.status).toBe(403);
+  });
+
+  test('S20: Fake PNG magic bytes rejected, invalid status filter returns 400', async () => {
+    const fakePng = `data:image/png;base64,${Buffer.from('<script>alert(1)</script>').toString('base64')}`;
+    const upRes = await request(app)
+      .post('/api/menu/upload-image')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ dataUrl: fakePng });
+    expect(upRes.status).toBe(400);
+
+    const badStatusRes = await request(app)
+      .get('/api/orders?status=NotARealStatus')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(badStatusRes.status).toBe(400);
+  });
 });

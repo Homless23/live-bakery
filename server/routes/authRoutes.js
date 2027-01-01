@@ -1,8 +1,10 @@
 const express = require('express');
 const { login } = require('../services/authService');
 const { authenticate } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
+const loginLimiter = createRateLimiter({ windowMs: 60000, max: 10 });
 
 const isProd = process.env.NODE_ENV === 'production';
 
@@ -16,7 +18,7 @@ function getAuthCookieOptions() {
   };
 }
 
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
     const result = await login(email, password);

@@ -8,6 +8,7 @@ async function getCoOccurringItems(cartIds, k = 3) {
   }
 
   const objectIds = cartIds
+    .slice(0, 50)
     .filter((id) => mongoose.Types.ObjectId.isValid(id))
     .map((id) => new mongoose.Types.ObjectId(id));
 

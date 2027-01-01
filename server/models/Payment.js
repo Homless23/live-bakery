@@ -26,4 +26,15 @@ const paymentSchema = new mongoose.Schema({
   paid_at: { type: Date, default: Date.now },
 });
 
+paymentSchema.index(
+  { transaction_ref: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: 'Verified',
+      transaction_ref: { $type: 'string', $gt: '' },
+    },
+  }
+);
+
 module.exports = mongoose.model('Payment', paymentSchema);

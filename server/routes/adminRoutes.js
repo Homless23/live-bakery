@@ -214,6 +214,9 @@ router.post('/staff', async (req, res) => {
     delete safeUser.password_hash;
     return res.status(201).json({ user: safeUser });
   } catch (err) {
+    if (err && err.code === 11000) {
+      return res.status(409).json({ message: 'A staff account with that email already exists' });
+    }
     return res.status(400).json({ message: err.message });
   }
 });

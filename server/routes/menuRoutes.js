@@ -24,7 +24,7 @@ function pickMenuFields(body) {
   if (typeof body.is_available === 'boolean') fields.is_available = body.is_available;
   if (typeof body.image_url === 'string') {
     const trimmed = body.image_url.trim();
-    if (!trimmed || /^(https?:\/\/|\/)/i.test(trimmed)) {
+    if (!trimmed || /^(https?:\/\/|\/(?!\/))/i.test(trimmed)) {
       fields.image_url = trimmed;
     }
   }
@@ -68,6 +68,26 @@ router.post('/upload-image', authenticate, authorize('Admin'), async (req, res) 
     const buffer = Buffer.from(match[2], 'base64');
     if (buffer.length === 0 || buffer.length > 2 * 1024 * 1024) {
       return res.status(400).json({ message: 'Image must be under 2MB' });
+    }
+
+    // Verify file magic bytes match claimed image type
+    const isPng =
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47;
+    const isJpeg =
+      buffer.length >= 3 &&
+      buffer[0] === 0xff &&
+      buffer[1] === 0xd8 &&
+      buffer[2] === 0xff;
+    const isWebp =
+      buffer.length >= 12 &&
+      buffer.toString('ascii', 0, 4) === 'RIFF' &&
+      buffer.toString('ascii', 8, 12) === 'WEBP';
+    if ((ext === 'png' && !isPng) || (ext === 'jpg' && !isJpeg) || (ext === 'webp' && !isWebp)) {
+      return res.status(400).json({ message: 'Uploaded file contents do not match declared image format' });
     }
 
     const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
